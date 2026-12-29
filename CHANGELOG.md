@@ -1,4 +1,6 @@
 # Changelog / Ad-Free
+### v4.1/51 (2026-12-29)
+- Fix undetected notification on Spotify when stale notification received.
 
 ### v4.0/50 (2026-08-28)
 - Fix build and freeze build dependencies with Docker
