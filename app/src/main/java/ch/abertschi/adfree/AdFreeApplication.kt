@@ -8,6 +8,7 @@ package ch.abertschi.adfree
 
 import android.app.Activity
 import android.app.Application
+import android.arch.lifecycle.BuildConfig
 import android.content.Context
 import android.os.AsyncTask
 import ch.abertschi.adfree.ad.AdDetector

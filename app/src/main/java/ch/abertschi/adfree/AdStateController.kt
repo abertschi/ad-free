@@ -33,7 +33,9 @@ class AdStateController(private val audioController: AudioController,
 
     private var activeState: EventType? = EventType.NO_AD
     private val timeoutInMs: Long = 120_000
+    private val minNoAdDebounceMs: Long = 600
     private var timeoutDisposable: Disposable? = null
+    private var unmuteDisposable: Disposable? = null
 
     override fun onAdEvent(event: AdEvent, observable: AdObservable) {
         if (activeState != EventType.IS_AD && event.eventType == EventType.IS_AD) {
@@ -52,6 +54,7 @@ class AdStateController(private val audioController: AudioController,
     }
 
     fun onShowCase(observable: AdObservable) {
+        resetUnmuteDelay()
         activeState = EventType.SHOWCASE
         adPluginHandler.forceStopPlugin {
             audioController.muteMusicStream()
@@ -69,6 +72,8 @@ class AdStateController(private val audioController: AudioController,
 
     fun onIgnoreAd(observable: AdObservable) {
         info { "AdEvent Change: IGNORE_AD" }
+        resetUnmuteDelay()
+        resetTimeout()
         activeState = EventType.IGNORE_AD
 
         adPluginHandler.forceStopPlugin {
@@ -80,33 +85,43 @@ class AdStateController(private val audioController: AudioController,
 
     fun onNoAd(observable: AdObservable) {
         info { "AdEvent Change: NO_ADD" }
+        resetUnmuteDelay()
+        resetTimeout()
         activeState = EventType.NO_AD
 
         val doUnmute = {
-            castManager.unmuteAudio()
-            adPluginHandler.stopPlugin {
-                notificationChannel.hideDefaultAdNotification()
-                audioController.unmuteMusicStream()
+            if (activeState == EventType.NO_AD) {
+                castManager.unmuteAudio()
+                adPluginHandler.stopPlugin {
+                    if (activeState == EventType.NO_AD) {
+                        notificationChannel.hideDefaultAdNotification()
+                        audioController.unmuteMusicStream()
+                    }
+                }
             }
         }
 
-        val delay = prefs.getDelaySeconds()
-        if (delay > 0) {
-            Observable.just(true)
-                    .delay(delay.toLong(), TimeUnit.SECONDS)
-                    .subscribeOn(Schedulers.io())
-                    .observeOn(AndroidSchedulers.mainThread()).map {
-                        info("delaying unmute by ${delay} seconds")
-                        doUnmute()
-                    }.subscribe()
-        } else doUnmute()
+        val delayMs = maxOf(prefs.getDelaySeconds() * 1000L, minNoAdDebounceMs)
+        unmuteDisposable = Observable.timer(delayMs, TimeUnit.MILLISECONDS)
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe({
+                    info("delaying unmute by ${delayMs}ms")
+                    doUnmute()
+                }, { err ->
+                    info("delayed unmute failed: $err")
+                })
     }
 
     fun onAd(observable: AdObservable) {
         info { "AdEvent Change: IS_ADD" }
+        val wasUnmutePending = unmuteDisposable?.isDisposed == false
+        resetUnmuteDelay()
         resetTimeout()
         startTimeout {
             observable.requestNoAd()
+        }
+        if (wasUnmutePending) {
+            return
         }
         castManager.muteAudio()
         audioController.muteMusicStream()
@@ -129,5 +144,12 @@ class AdStateController(private val audioController: AudioController,
         if (timeoutDisposable?.isDisposed == false) {
             timeoutDisposable!!.dispose()
         }
+    }
+
+    private fun resetUnmuteDelay() {
+        if (unmuteDisposable?.isDisposed == false) {
+            unmuteDisposable!!.dispose()
+        }
+        unmuteDisposable = null
     }
 }
